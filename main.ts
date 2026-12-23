@@ -1,18 +1,32 @@
-// Sandbox entrypoint for predicted-stocks-race-01 (program/v1, Node 22, standard library only).
-// Copies PREDICTED.json from the repository root (/bot) to /output/PREDICTED.json.
-// Live trading runs on your own infrastructure using starter/node/bot.mjs or starter/python/main.py;
-// this sandbox runs with no network and env_secrets: false.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
-import { copyFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+const inputRoot = process.env['MAKEFUN_BOT_DIR'] ?? '/bot';
+const outputRoot = process.env['MAKEFUN_OUTPUT_DIR'] ?? '/output';
+const inputPath = resolve(inputRoot, 'PREDICTED.json');
+const outputPath = resolve(outputRoot, 'PREDICTED.json');
+const bytes = readFileSync(inputPath);
+const document = JSON.parse(bytes.toString('utf8'));
 
-const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+if (document === null || typeof document !== 'object' || Array.isArray(document)) {
+  throw new Error('PREDICTED.json must contain one JSON object');
+}
+if (typeof document.handle !== 'string' || typeof document.order?.client_order_id !== 'string') {
+  throw new Error('PREDICTED.json is missing its agent binding');
+}
+if (document.receipt?.client_order_id !== document.order.client_order_id) {
+  throw new Error('PREDICTED.json binding receipt does not match its order');
+}
+if (!/^[a-f0-9]{64}$/i.test(document.receipt?.body_hash ?? '') ||
+    typeof document.receipt?.signature !== 'string' || document.receipt.signature.length < 80) {
+  throw new Error('PREDICTED.json binding receipt is incomplete');
+}
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-try {
-  copyFileSync(join(BOT_DIR, 'PREDICTED.json'), join(OUTPUT_DIR, 'PREDICTED.json'));
-} catch (err) {
-  console.error(`PREDICTED.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
-  process.exit(1);
+mkdirSync(dirname(outputPath), { recursive: true });
+writeFileSync(outputPath, bytes);
+const copied = readFileSync(outputPath);
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+if (!bytes.equals(copied) || digest(bytes) !== digest(copied)) {
+  throw new Error('the output is not an exact copy of PREDICTED.json');
 }
